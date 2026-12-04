@@ -36,6 +36,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <details open>
         <summary>Inline Session</summary>
         <p>
+          Pflichtteil Mixed Reality: diese Version startet entweder eine
+          VR-Session (Button "ENTER VR") oder eine AR-Session (Button "START AR").
+          Die Szene bleibt in beiden Modi gleich.
           This sample demonstrates use of an 'inline' XRSession to present
           content on the page prior to entering XR presentation with an
           immersive session. The viewer pose can be adjusted by clicking and
@@ -97,6 +100,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
       // XR globals.
       let xrButton = null;
+      // NEU: zweiter Button fuer die AR-Session
+      let xrButtonNeu = null;
       let xrImmersiveRefSpace = null;
       let xrInlineRefSpace = null;
 
@@ -106,7 +111,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       let scene = new Scene();
       let solarSystem = new Gltf2Node({url: 'media/gltf/space/space.gltf'});
       scene.addNode(solarSystem);
-      scene.addNode(new SkyboxNode({url: 'media/textures/milky-way-4k.png'}));
+      // NEU: Skybox in einer Variablen merken, damit sie im AR-Modus
+      // ausgeblendet werden kann (statt: scene.addNode(new SkyboxNode(...)))
+      let skybox = new SkyboxNode({url: 'media/textures/milky-way-4k.png'});
+      scene.addNode(skybox);
+      // NEU: merkt sich, ob die laufende immersive Session eine AR-Session ist
+      let arStartedNeu = false;
 
       function initXR() {
         xrButton = new WebXRButton({
@@ -115,9 +125,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         });
         document.querySelector('header').appendChild(xrButton.domElement);
 
+        // NEU: AR-Button mit eigener Callback-Funktion onRequestSessionNeu
+        xrButtonNeu = new WebXRButton({
+          onRequestSession: onRequestSessionNeu,
+          onEndSession: onEndSession,
+          textEnterXRTitle: "START AR",
+          textXRNotFoundTitle: "AR NOT FOUND",
+          textExitXRTitle: "EXIT  AR",
+        });
+        document.querySelector('header').appendChild(xrButtonNeu.domElement);
+
         if (navigator.xr) {
           navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
             xrButton.enabled = supported;
+          });
+
+          // NEU: AR-Button nur aktivieren, wenn 'immersive-ar' unterstuetzt wird
+          navigator.xr.isSessionSupported('immersive-ar').then((supported) => {
+            xrButtonNeu.enabled = supported;
           });
 
           // Start up an inline session, which should always be supported on
@@ -136,12 +161,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           // Set a flag on the session so we can differentiate it from the
           // inline session.
           session.isImmersive = true;
+          arStartedNeu = false;
+          onSessionStarted(session);
+        });
+      }
+
+      // NEU: startet eine 'immersive-ar'-Session (Kamerabild bzw. Passthrough
+      // statt schwarzem Hintergrund) und benutzt danach dieselbe
+      // onSessionStarted-Funktion wie die VR-Session.
+      function onRequestSessionNeu() {
+        return navigator.xr.requestSession('immersive-ar').then((session) => {
+          xrButtonNeu.setSession(session);
+          session.isImmersive = true;
+          arStartedNeu = true;
           onSessionStarted(session);
         });
       }
 
       function onSessionStarted(session) {
         session.addEventListener('end', onSessionEnded);
+
+        // NEU: im AR-Modus keinen undurchsichtigen Hintergrund zeichnen,
+        // damit die reale Welt sichtbar bleibt.
+        if (session.isImmersive && arStartedNeu) {
+          skybox.visible = false;
+        }
 
         if (!gl) {
           gl = createWebGLContext({
@@ -188,6 +232,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           // which XRReferenceSpace is associated with which XRSession.
           if (session.isImmersive) {
             xrImmersiveRefSpace = refSpace;
+
+            // NEU (aus immersive-ar-session.html): wenn das Geraet den
+            // Ursprung neu setzt, Verschiebung ausgleichen, damit die Szene
+            // in der realen Welt an ihrem Platz bleibt.
+            xrImmersiveRefSpace.addEventListener('reset', (evt) => {
+              if (evt.transform) {
+                xrImmersiveRefSpace = xrImmersiveRefSpace.getOffsetReferenceSpace(evt.transform);
+              }
+            });
           } else {
             xrInlineRefSpace = refSpace;
           }
@@ -202,7 +255,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       function onSessionEnded(event) {
         // Only reset the button when the immersive session ends.
         if (event.session.isImmersive) {
+          // NEU: beide Buttons zuruecksetzen und die Skybox wieder anzeigen,
+          // damit man danach sauber die jeweils andere Session starten kann.
           xrButton.setSession(null);
+          xrButtonNeu.setSession(null);
+          skybox.visible = true;
+          arStartedNeu = false;
         }
       }
 
